@@ -1,0 +1,39 @@
+# Fork-only. Mirrors upstream main daily, then tries to rebase tne/release onto it.
+name: sync-upstream
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: tne/release
+          fetch-depth: 0
+      - name: Mirror main
+        run: gh repo sync "${{ github.repository }}" --source rvben/rumdl --branch main
+      - name: Rebase tne/release onto main
+        run: |
+          git config user.name "fork-sync"
+          git config user.email "fork-sync@users.noreply.github.com"
+          git fetch origin main
+          if git rebase origin/main; then
+            git push --force-with-lease origin tne/release
+          else
+            git rebase --abort
+            gh issue create --title "tne/release conflicts with upstream main" \
+              --body "Daily sync could not rebase tne/release onto main. Resolve by hand." || true
+          fi
+      - name: Detect upstream shipping the fix
+        run: |
+          if gh api repos/rvben/rumdl/pulls/1117 --jq .merged | grep -q true; then
+            gh issue create --title "Upstream merged dollar-math: revert to upstream rumdl" \
+              --body "rvben/rumdl#1117 merged. Remove the fork pin, local pre-commit hook and tne/release branch once a release ships." || true
+          fi

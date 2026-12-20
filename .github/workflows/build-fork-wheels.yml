@@ -1,0 +1,51 @@
+# Fork-only. Builds the two wheels the tne-ai fleet needs and attaches them to a release.
+# Not part of upstream; revert when upstream ships dollar-math.
+name: build-fork-wheels
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.4.2+tne1
+        required: true
+permissions:
+  contents: write
+jobs:
+  wheel:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            args: --release --out dist
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            args: --release --out dist --compatibility manylinux_2_28 --zig
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+  release:
+    needs: wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum *.whl > SHA256SUMS && cd ..
+          gh release create "${{ inputs.tag }}" dist/* --repo "${{ github.repository }}" \
+            --title "${{ inputs.tag }}" --notes "Fork build with [global] dollar-math. Wheels: macOS arm64, Linux x86_64."
